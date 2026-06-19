@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Code 동적 워크플로우와 멀티 에이전트 조율</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#1b1a16; --ink-soft:#56544c; --ink-faint:#8c8a7f;
+    --paper:#fbfaf6; --paper-2:#f1f0e8; --paper-3:#e9e7dd;
+    --chrome:#1b1e25; --chrome-2:#23262e; --chrome-ink:#c8c6bc; --chrome-faint:#74777f;
+    --line:rgba(27,26,22,.10); --line-2:rgba(27,26,22,.16);
+    --sans:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",-apple-system,sans-serif;
+    --mono:"JetBrains Mono","SF Mono",Consolas,monospace;
+    --blue:#2f6fb0; --blue-fill:#e6f1fb; --blue-ink:#0c447c;
+    --purple:#534ab7; --purple-fill:#eeedfe; --purple-ink:#3c3489;
+    --teal:#0f6e56; --teal-fill:#e1f5ee; --teal-ink:#085041;
+    --amber:#9a6206; --amber-fill:#faeeda; --amber-ink:#633806;
+    --coral:#bd4b26; --coral-fill:#faece7; --coral-ink:#712b13;
+    --ac:#56544c; --ac-fill:#f1f0e8; --ac-ink:#2c2c2a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:#101216;font-family:var(--sans);color:var(--ink);overflow:hidden}
+
+  #stage{position:fixed;left:50%;top:50%;width:1280px;height:720px;
+    transform-origin:center;transform:translate(-50%,-50%);
+    background:var(--paper);display:flex;flex-direction:column;
+    box-shadow:0 30px 90px rgba(0,0,0,.5);overflow:hidden}
+
+  /* ---- chrome bars ---- */
+  .bar{height:44px;flex:0 0 44px;background:var(--chrome);color:var(--chrome-ink);
+    display:flex;align-items:center;font-family:var(--mono);font-size:12.5px;
+    letter-spacing:.02em;padding:0 22px;user-select:none}
+  .bar.top{border-bottom:1px solid rgba(255,255,255,.06)}
+  .bar.bot{border-top:1px solid rgba(255,255,255,.06)}
+  .dots{display:flex;gap:5px;margin-left:auto;align-items:center}
+  .dot{width:7px;height:7px;border-radius:50%;background:#3a3d45}
+  .prompt{color:var(--coral)}
+  .crumb{color:var(--chrome-ink)}
+  .crumb .sep{color:var(--chrome-faint);margin:0 8px}
+  .topright{margin-left:auto;color:var(--chrome-faint)}
+  .topright b{color:var(--chrome-ink);font-weight:500}
+  .kbd{color:var(--chrome-faint)}
+  .kbd b{color:var(--chrome-ink);font-weight:500}
+  .kbd .k{color:var(--coral);font-weight:500}
+  .ticks{display:flex;gap:3px;margin-left:auto}
+  .tick{width:14px;height:3px;border-radius:2px;background:#363941;transition:background .25s}
+  .tick.on{background:var(--coral)}
+  .nav{margin-left:14px;display:flex;gap:2px}
+  .nav button{font-family:var(--mono);font-size:13px;color:var(--chrome-ink);background:none;
+    border:1px solid rgba(255,255,255,.12);border-radius:5px;width:26px;height:24px;cursor:pointer;line-height:1}
+  .nav button:hover{background:var(--chrome-2)}
+
+  /* ---- slide content area ---- */
+  #content{flex:1;position:relative;overflow:hidden}
+  .slide{position:absolute;inset:0;padding:46px 64px 40px;opacity:0;visibility:hidden;
+    transform:translateY(10px);transition:opacity .38s ease,transform .38s ease;
+    display:flex;flex-direction:column}
+  .slide.active{opacity:1;visibility:visible;transform:none}
+
+  .eyebrow{font-family:var(--mono);font-size:12.5px;font-weight:500;letter-spacing:.13em;
+    text-transform:uppercase;color:var(--ac);display:flex;align-items:center;gap:10px}
+  .eyebrow::before{content:"";width:22px;height:2px;background:var(--ac)}
+  h1{font-weight:800;font-size:40px;line-height:1.12;letter-spacing:-.02em;margin:14px 0 0}
+  h1.big{font-size:58px;line-height:1.05}
+  .lead{font-size:18px;line-height:1.55;color:var(--ink-soft);max-width:1000px;margin-top:14px;font-weight:400}
+  .lead b{color:var(--ink);font-weight:600}
+  .body{margin-top:26px;flex:1;min-height:0}
+
+  .src{position:absolute;left:64px;bottom:14px;font-family:var(--mono);font-size:11.5px;
+    color:var(--ink-faint);text-decoration:none;display:inline-flex;align-items:center;gap:7px;
+    border-top:1px solid var(--line);padding-top:9px}
+  .src:hover{color:var(--ac)}
+  .src .arw{color:var(--ac)}
+  .src .lbl{color:var(--ink-soft)}
+
+  /* ---- generic cards ---- */
+  .grid{display:grid;gap:14px}
+  .g2{grid-template-columns:1fr 1fr}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .card{background:var(--paper-2);border:1px solid var(--line);border-radius:12px;padding:18px 19px}
+  .card .ct{font-weight:700;font-size:16.5px;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}
+  .card .cx{font-size:14px;line-height:1.5;color:var(--ink-soft);margin-top:7px}
+  .card .cx b{color:var(--ink);font-weight:600}
+  .num{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ac);
+    background:var(--ac-fill);border-radius:6px;width:24px;height:22px;display:inline-flex;
+    align-items:center;justify-content:center;flex:0 0 auto}
+  .accent-card{background:var(--ac-fill);border-color:transparent}
+  .accent-card .cx{color:var(--ac-ink);opacity:.92}
+  .accent-card .ct{color:var(--ac-ink)}
+
+  /* ---- comparison table ---- */
+  table.cmp{width:100%;border-collapse:collapse;font-size:14.5px}
+  table.cmp th,table.cmp td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+  table.cmp thead th{font-family:var(--mono);font-size:12px;font-weight:600;letter-spacing:.04em;
+    text-transform:uppercase;color:var(--ink-faint);border-bottom:1px solid var(--line-2)}
+  table.cmp tbody th{font-weight:600;color:var(--ink);width:150px;font-size:14px}
+  table.cmp td{color:var(--ink-soft);line-height:1.42}
+  table.cmp .hl{color:var(--purple-ink);font-weight:600}
+  .col-blue{color:var(--blue-ink)!important}
+  .col-purple{color:var(--purple-ink)!important;font-weight:600}
+
+  /* ---- two-col compare ---- */
+  .vs{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch}
+  .vs .panel{border-radius:12px;padding:20px 22px;border:1px solid var(--line)}
+  .vs .static{background:var(--paper-2)}
+  .vs .dyn{background:var(--purple-fill);border-color:transparent}
+  .vs .ph{font-family:var(--mono);font-size:12px;letter-spacing:.05em;text-transform:uppercase;font-weight:600}
+  .vs .static .ph{color:var(--ink-faint)}
+  .vs .dyn .ph{color:var(--purple-ink)}
+  .vs .pt{font-weight:700;font-size:20px;margin:10px 0 8px;letter-spacing:-.01em}
+  .vs .dyn .pt{color:var(--purple-ink)}
+  .vs .pd{font-size:14.5px;line-height:1.5;color:var(--ink-soft)}
+  .vs .dyn .pd{color:var(--purple-ink);opacity:.9}
+
+  /* ---- tag / pill ---- */
+  .tag{font-family:var(--mono);font-size:11.5px;font-weight:500;padding:3px 9px;border-radius:20px;
+    display:inline-flex;align-items:center;gap:6px;letter-spacing:.01em}
+  .tag-blue{background:var(--blue-fill);color:var(--blue-ink)}
+  .tag-purple{background:var(--purple-fill);color:var(--purple-ink)}
+  .tag-teal{background:var(--teal-fill);color:var(--teal-ink)}
+  .tag-amber{background:var(--amber-fill);color:var(--amber-ink)}
+  .tag-coral{background:var(--coral-fill);color:var(--coral-ink)}
+  .pre{font-family:var(--mono);background:var(--paper-3);border-radius:5px;padding:1px 6px;font-size:.9em;color:var(--ink)}
+
+  .note{margin-top:14px;font-size:13.5px;color:var(--ink-soft);display:flex;align-items:center;gap:10px;
+    background:var(--paper-2);border:1px solid var(--line);border-left:3px solid var(--ac);
+    border-radius:0 8px 8px 0;padding:11px 15px;line-height:1.45}
+  .note b{color:var(--ink);font-weight:600}
+
+  /* ---- TUI mock ---- */
+  .tui{background:#1b1e25;border-radius:11px;font-family:var(--mono);color:#c8c6bc;
+    padding:16px 20px;font-size:13.5px;line-height:1.9;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+  .tui .hd{color:#7e8189;font-size:12px;letter-spacing:.04em;margin-bottom:6px}
+  .tui .run{color:#e9b86a}
+  .tui .row{display:flex;gap:14px;align-items:baseline}
+  .tui .stp{color:#cfcdc4;min-width:188px}
+  .tui .stp .ic{color:#5ec19a;margin-right:9px}
+  .tui .stp .icw{color:#e9b86a;margin-right:9px}
+  .tui .meta{color:#7e8189;font-size:12.5px}
+  .tui .meta .tok{color:#9aa0a8}
+  .tui .ftr{margin-top:9px;padding-top:9px;border-top:1px solid rgba(255,255,255,.08);color:#7e8189;font-size:12px}
+  .tui .ftr .k{color:#e9b86a}
+
+  /* ---- topology cards ---- */
+  .topo{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}
+  .tc{border-radius:12px;border:1px solid var(--line);padding:14px 14px 12px;background:var(--paper-2)}
+  .tc .tch{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+  .tc .ttl{font-weight:700;font-size:15.5px}
+  .tc svg{width:100%;height:150px;display:block}
+  .tc .cap{font-size:12.5px;color:var(--ink-soft);text-align:center;margin-top:2px;line-height:1.35}
+  .tcap{font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.02em;padding:2px 8px;border-radius:14px}
+
+  /* ---- decision rows ---- */
+  .drow{display:grid;grid-template-columns:230px 1fr;gap:0;align-items:center;
+    border:1px solid var(--line);border-radius:11px;overflow:hidden;margin-bottom:11px;background:var(--paper-2)}
+  .drow .lab{padding:15px 18px;font-weight:700;font-size:16px;display:flex;align-items:center;gap:10px;color:#fff}
+  .drow .desc{padding:14px 20px;font-size:14.5px;color:var(--ink-soft);line-height:1.45}
+  .drow .desc b{color:var(--ink);font-weight:600}
+  .bg-blue{background:var(--blue)} .bg-purple{background:var(--purple)}
+  .bg-teal{background:var(--teal)} .bg-amber{background:var(--amber)}
+  .dlead{font-family:var(--mono);font-size:11px;background:rgba(255,255,255,.22);
+    padding:2px 7px;border-radius:5px}
+
+  /* ---- references ---- */
+  .refs{display:flex;flex-direction:column;gap:11px;margin-top:6px}
+  .ref{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:baseline;
+    text-decoration:none;border-bottom:1px solid var(--line);padding-bottom:11px}
+  .ref:hover .rt{color:var(--coral)}
+  .ref .rn{font-family:var(--mono);font-size:12px;color:var(--coral);font-weight:600;padding-top:2px}
+  .ref .rt{font-weight:700;font-size:16.5px;color:var(--ink);letter-spacing:-.01em}
+  .ref .ru{font-family:var(--mono);font-size:12px;color:var(--ink-faint);margin-top:3px}
+  .ref .rd{font-size:13.5px;color:var(--ink-soft);margin-top:5px;line-height:1.4}
+
+  /* cover */
+  .cover{justify-content:center}
+  .cover .thesis{margin-top:30px;font-family:var(--mono);font-size:15px;color:var(--ink-soft);
+    background:var(--paper-2);border:1px solid var(--line);border-radius:10px;padding:15px 20px;
+    display:inline-flex;align-items:center;gap:12px;align-self:flex-start;max-width:760px;line-height:1.5}
+  .cover .thesis .q{color:var(--coral);font-weight:700}
+  .cover .sub{font-family:var(--mono);font-size:14.5px;color:var(--ink-faint);margin-top:20px;letter-spacing:.02em}
+  .cover .sub b{color:var(--ink-soft);font-weight:500}
+  .miniflow{display:flex;gap:9px;margin-top:34px;flex-wrap:wrap}
+  .miniflow .mf{font-family:var(--mono);font-size:12px;padding:5px 12px;border-radius:8px;font-weight:500}
+
+  @media (prefers-reduced-motion: reduce){
+    .slide{transition:opacity .01s}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="bar top">
+    <span class="prompt">claude</span>
+    <span class="crumb"><span class="sep">›</span><span id="crumb">workflows</span></span>
+    <span class="topright"><b id="cnum">01</b> / <span id="ctot">15</span></span>
+    <span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span>
+  </div>
+
+  <div id="content">
+
+    <!-- 1 COVER -->
+    <section class="slide cover" data-crumb="overview" data-ac="coral">
+      <div class="eyebrow">Claude Code · 심화 가이드</div>
+      <h1 class="big">동적 워크플로우와<br>멀티 에이전트 조율</h1>
+      <div class="thesis"><span class="q">핵심 질문 하나</span> 계획(조율 로직)을 누가 들고 있는가?</div>
+      <div class="miniflow">
+        <span class="mf tag-blue">서브에이전트</span>
+        <span class="mf tag-purple">워크플로우</span>
+        <span class="mf tag-teal">에이전트 팀</span>
+        <span class="mf tag-amber">에이전트 뷰</span>
+      </div>
+      <div class="sub">서브에이전트는 워커, 워크플로우는 그 위의 조율 코드 — 그리고 조율의 세 가지 방식</div>
+    </section>
+
+    <!-- 2 핵심 축 -->
+    <section class="slide" data-crumb="who-holds-the-plan" data-ac="coral">
+      <div class="eyebrow">핵심 축</div>
+      <h1>계획을 누가 들고 있는가</h1>
+      <p class="lead">셋 다 다단계 작업을 실행하지만, 가르는 기준은 단 하나 — <b>조율 로직의 소유자</b>. 워크플로우는 계획을 Claude의 머릿속에서 <b>코드로</b> 옮긴다.</p>
+      <div class="body">
+        <table class="cmp">
+          <thead><tr><th></th><th>서브에이전트</th><th>스킬</th><th class="col-purple">워크플로우</th></tr></thead>
+          <tbody>
+            <tr><th>정의</th><td>Claude가 만드는 워커</td><td>Claude가 따르는 지침</td><td class="hl">런타임이 실행하는 스크립트</td></tr>
+            <tr><th>다음 단계 결정</th><td>Claude, 차례대로</td><td>Claude, 프롬프트 따라</td><td class="hl">스크립트</td></tr>
+            <tr><th>중간 결과 위치</th><td>Claude 컨텍스트</td><td>Claude 컨텍스트</td><td class="hl">스크립트 변수</td></tr>
+            <tr><th>반복 가능한 것</th><td>워커 정의</td><td>지침</td><td class="hl">조율 자체</td></tr>
+            <tr><th>규모</th><td>차례당 몇 개</td><td>서브에이전트와 동일</td><td class="hl">실행당 수십~수백 에이전트</td></tr>
+            <tr><th>중단 후</th><td>차례 재시작</td><td>차례 재시작</td><td class="hl">같은 세션에서 재개</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <a class="src" href="https://code.claude.com/docs/ko/workflows" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/workflows <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 3 서브에이전트 1 -->
+    <section class="slide" data-crumb="sub-agents" data-ac="blue">
+      <div class="eyebrow">서브에이전트 · 1</div>
+      <h1>격리된 컨텍스트를 가진 전문 워커</h1>
+      <p class="lead">부작업이 검색 결과·로그·다시 안 볼 파일로 메인 대화를 넘칠 때, 서브에이전트는 <b>자기 컨텍스트 윈도우</b>에서 처리하고 <b>요약만 반환</b>한다.</p>
+      <div class="body grid g4">
+        <div class="card"><div class="ct"><span class="tag tag-blue">보존</span></div><div class="cx"><b>컨텍스트 보존</b> — 탐색·구현을 메인 대화에서 떼어내 유지</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-blue">제약</span></div><div class="cx"><b>도구 제한</b> — 쓸 수 있는 도구·권한을 좁혀 안전하게</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-blue">특화</span></div><div class="cx"><b>동작 특화</b> — 특정 도메인용 집중된 시스템 프롬프트</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-blue">비용</span></div><div class="cx"><b>비용 제어</b> — Haiku 같은 더 싸고 빠른 모델로 라우팅</div></div>
+      </div>
+      <div style="margin-top:14px">
+        <table class="cmp">
+          <thead><tr><th>내장 서브에이전트</th><th>모델</th><th>도구</th><th>용도</th></tr></thead>
+          <tbody>
+            <tr><th>Explore</th><td>Haiku</td><td>읽기 전용</td><td>빠른 코드베이스 검색·분석 (CLAUDE.md·git 건너뜀)</td></tr>
+            <tr><th>Plan</th><td>상속</td><td>읽기 전용</td><td>plan mode에서 계획 전 컨텍스트 수집</td></tr>
+            <tr><th>general-purpose</th><td>상속</td><td>전체</td><td>탐색+수정이 함께 필요한 복잡 다단계 작업</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <a class="src" href="https://code.claude.com/docs/ko/sub-agents" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/sub-agents <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 4 서브에이전트 2 -->
+    <section class="slide" data-crumb="sub-agents" data-ac="blue">
+      <div class="eyebrow">서브에이전트 · 2</div>
+      <h1>구성, 패턴, 그리고 결정적 한계</h1>
+      <p class="lead">YAML frontmatter로 정의한다 — <b>무엇을 할 수 있고 어디서 도는지</b>를 선언하는 Markdown 파일.</p>
+      <div class="body grid g2">
+        <div class="card"><div class="ct"><span class="num">A</span>구성 (frontmatter)</div><div class="cx"><span class="pre">name</span>·<span class="pre">description</span>으로 위임 판단, <span class="pre">tools</span>/<span class="pre">model</span>(haiku·sonnet·opus·inherit), <span class="pre">isolation: worktree</span>로 격리, <span class="pre">memory</span>(user·project·local), <span class="pre">skills</span> 프리로드, <span class="pre">hooks</span>로 게이트.</div></div>
+        <div class="card"><div class="ct"><span class="num">B</span>명시적 호출</div><div class="cx"><b>자연어</b>로 이름 지정 → Claude가 판단 / <b>@-mention</b> → 특정 에이전트 보장 / <span class="pre">--agent</span> → 세션 전체를 그 에이전트로 실행.</div></div>
+        <div class="card"><div class="ct"><span class="num">C</span>패턴</div><div class="cx"><b>대량 출력 격리</b>(테스트·로그를 서브에이전트로) · <b>병렬 리서치</b>(독립 영역 동시 탐색) · <b>체인</b>(순차 위임).</div></div>
+        <div class="card accent-card"><div class="ct"><span class="num">!</span>결정적 한계</div><div class="cx"><b>서브에이전트는 다른 서브에이전트를 생성할 수 없다.</b> 중첩 위임이 필요하면 스킬·체인·메인 대화로 — 또는 워크플로우로 올라간다.</div></div>
+      </div>
+      <a class="src" href="https://code.claude.com/docs/ko/sub-agents" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/sub-agents <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 5 워크플로우 정의 -->
+    <section class="slide" data-crumb="workflows" data-ac="purple">
+      <div class="eyebrow">워크플로우 · 정의</div>
+      <h1>서브에이전트 위의 조율 코드</h1>
+      <p class="lead">워크플로우는 <b>"대규모로 서브에이전트를 조율하는 JavaScript 스크립트"</b>다. 서브에이전트는 그 스크립트가 spawn·coordinate하는 워커 기본 요소.</p>
+      <div class="body grid g2">
+        <div class="card"><div class="ct"><span class="num">01</span>상태가 코드에 산다</div><div class="cx">루프·분기·중간 결과를 <b>스크립트 변수</b>가 보유 → Claude 컨텍스트엔 <b>최종 답변만</b> 남는다.</div></div>
+        <div class="card"><div class="ct"><span class="num">02</span>규모</div><div class="cx">실행당 <b>수십~수백 개</b>, 동시 <b>최대 16개</b> · 총 <b>최대 1,000개</b> 에이전트.</div></div>
+        <div class="card"><div class="ct"><span class="num">03</span>중첩 한계 돌파</div><div class="cx">스크립트가 조율자이므로 "서브에이전트는 서브에이전트를 못 만든다"는 벽을 우회한다.</div></div>
+        <div class="card"><div class="ct"><span class="num">04</span>동적 제어</div><div class="cx">에이전트별 <b>모델(인텔리전스 라우팅)</b>과 <b>worktree 격리</b> 여부를 런타임에 결정.</div></div>
+      </div>
+      <div class="note"><b>연구 미리보기</b> · v2.1.154+ · 모든 유료 요금제 · API · Bedrock · Vertex · Foundry에서 사용 가능</div>
+      <a class="src" href="https://code.claude.com/docs/ko/workflows" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/workflows <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 6 동적의 의미 -->
+    <section class="slide" data-crumb="workflows · dynamic" data-ac="purple">
+      <div class="eyebrow">워크플로우 · '동적'</div>
+      <h1>작업 전용 하네스를 런타임에 작성</h1>
+      <p class="lead">미리 짠 고정 오케스트레이션이 아니라, <b>Claude가 당신의 작업을 읽고 그 작업만을 위한 하네스를 즉석에서 쓴다.</b></p>
+      <div class="body vs">
+        <div class="panel static">
+          <div class="ph">정적 워크플로우</div>
+          <div class="pt">Agent SDK · claude -p</div>
+          <div class="pd">모든 엣지케이스를 커버해야 하므로 <b>generic</b>할 수밖에 없다. 사람이 미리 모든 분기를 설계한다.</div>
+        </div>
+        <div class="panel dyn">
+          <div class="ph">동적 워크플로우</div>
+          <div class="pt">Claude Opus 4.8</div>
+          <div class="pd">Claude가 <b>use case에 맞춤한 하네스를 직접 작성</b>할 만큼 똑똑해졌다 — "모든 작업을 위한 하네스".</div>
+        </div>
+      </div>
+      <div class="note"><b>트리거</b> · 프롬프트 어디든 <span class="pre">workflow</span> 단어 포함 · 또는 <span class="pre">/effort ultracode</span>로 세션의 모든 실질 작업을 워크플로우로</div>
+      <a class="src" href="https://claude.com/blog/a-harness-for-every-task-dynamic-workflows-in-claude-code" target="_blank" rel="noopener"><span class="lbl">블로그</span> · A harness for every task <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 7 실패 모드 -->
+    <section class="slide" data-crumb="why · failure-modes" data-ac="purple">
+      <div class="eyebrow">왜 강력한가</div>
+      <h1>단일 컨텍스트가 무너지는 세 지점</h1>
+      <p class="lead">길고·대규모 병렬·고도 구조화·적대적 작업에서 한 컨텍스트는 세 가지로 실패한다. 워크플로우는 이를 <b>구조적으로</b> 차단한다.</p>
+      <div class="body grid g3">
+        <div class="card"><div class="ct">에이전트 게으름</div><div class="cx">다 끝내기 전에 "완료"를 선언한다. <b>보안 리뷰 50개 중 35개</b>에서 멈추는 식.</div></div>
+        <div class="card"><div class="ct">자기 선호 편향</div><div class="cx">자기 결과를 루브릭에 대고 <b>검증·심판</b>하라 하면 자기 것을 편애한다.</div></div>
+        <div class="card"><div class="ct">목표 표류</div><div class="cx">여러 턴·compaction을 거치며 원 목표 충실도가 손실. 요약은 lossy해 <b>"X 하지 마"가 증발</b>한다.</div></div>
+      </div>
+      <div class="note"><b>차단법</b> · 각 에이전트에 깨끗·집중된 별도 컨텍스트를 주고, 조율 상태를 열화하는 컨텍스트가 아니라 결정론적 변수에 둔다 = context rot 사이드스텝</div>
+      <a class="src" href="https://claude.com/blog/a-harness-for-every-task-dynamic-workflows-in-claude-code" target="_blank" rel="noopener"><span class="lbl">블로그</span> · A harness for every task <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 그래프 형상 (네 가지 primitive) -->
+    <section class="slide" data-crumb="workflows · graph-shapes" data-ac="purple">
+      <div class="eyebrow">워크플로우 · 그래프 형상</div>
+      <h1>워크플로우를 이루는 네 가지 형상</h1>
+      <p class="lead">에이전트 워크플로우는 결국 <b>노드(에이전트)와 엣지(흐름)의 그래프</b>다. 모든 조율은 이 네 가지 기본 형상의 조합으로 환원된다.</p>
+      <div class="body">
+        <div class="grid g4">
+          <div class="card">
+            <div class="ct" style="justify-content:space-between"><span>순차</span><span class="tag tag-purple">Sequential</span></div>
+            <svg viewBox="0 0 240 140" role="img" aria-label="A에서 B, C로 이어지는 직선 체인" style="width:100%;height:128px;margin:12px 0 4px;display:block">
+              <defs><marker id="aSEQ" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#534ab7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+              <line x1="63" y1="70" x2="104" y2="70" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aSEQ)"/>
+              <line x1="135" y1="70" x2="176" y2="70" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aSEQ)"/>
+              <circle cx="48" cy="70" r="15" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="120" cy="70" r="15" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="192" cy="70" r="15" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+            </svg>
+            <div class="cx">차례로 연결 — <b>체인</b></div>
+          </div>
+          <div class="card">
+            <div class="ct" style="justify-content:space-between"><span>병렬</span><span class="tag tag-purple">Parallel</span></div>
+            <svg viewBox="0 0 240 140" role="img" aria-label="하나에서 여러 갈래로 펼친 뒤 종합 노드로 모이는 형상" style="width:100%;height:128px;margin:12px 0 4px;display:block">
+              <defs><marker id="aPAR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#534ab7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+              <line x1="43" y1="65" x2="105" y2="38" stroke="#534ab7" stroke-width="1.4" marker-end="url(#aPAR)"/>
+              <line x1="44" y1="68" x2="104" y2="68" stroke="#534ab7" stroke-width="1.4" marker-end="url(#aPAR)"/>
+              <line x1="43" y1="71" x2="105" y2="98" stroke="#534ab7" stroke-width="1.4" marker-end="url(#aPAR)"/>
+              <line x1="135" y1="38" x2="196" y2="62" stroke="#534ab7" stroke-width="1.4" marker-end="url(#aPAR)"/>
+              <line x1="134" y1="68" x2="194" y2="68" stroke="#534ab7" stroke-width="1.4" marker-end="url(#aPAR)"/>
+              <line x1="135" y1="98" x2="196" y2="74" stroke="#534ab7" stroke-width="1.4" marker-end="url(#aPAR)"/>
+              <circle cx="30" cy="68" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="120" cy="38" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="120" cy="68" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="120" cy="98" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="210" cy="68" r="15" fill="#ded9f7" stroke="#534ab7" stroke-width="1.5"/>
+              <text x="210" y="103" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#3c3489">종합</text>
+            </svg>
+            <div class="cx">동시 실행 후 종합 — <b>fan-out & synthesize</b></div>
+          </div>
+          <div class="card">
+            <div class="ct" style="justify-content:space-between"><span>분기</span><span class="tag tag-purple">Branching</span></div>
+            <svg viewBox="0 0 240 140" role="img" aria-label="조건 노드에서 두 경로 중 하나로 갈라지는 형상" style="width:100%;height:128px;margin:12px 0 4px;display:block">
+              <defs><marker id="aBRA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#534ab7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+              <line x1="54" y1="70" x2="91" y2="70" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aBRA)"/>
+              <line x1="127" y1="70" x2="181" y2="44" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aBRA)"/>
+              <line x1="127" y1="70" x2="181" y2="96" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aBRA)"/>
+              <circle cx="40" cy="70" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <polygon points="110,53 128,70 110,87 92,70" fill="#ded9f7" stroke="#534ab7" stroke-width="1.5"/>
+              <circle cx="196" cy="40" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="196" cy="100" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <text x="110" y="110" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#3c3489">조건</text>
+            </svg>
+            <div class="cx">조건으로 경로 선택 — <b>classify-and-act</b></div>
+          </div>
+          <div class="card">
+            <div class="ct" style="justify-content:space-between"><span>순환</span><span class="tag tag-purple">Loop</span></div>
+            <svg viewBox="0 0 240 140" role="img" aria-label="B 노드가 자기 자신으로 되돌아가는 반복 루프와 완료 시 C로 빠지는 형상" style="width:100%;height:128px;margin:12px 0 4px;display:block">
+              <defs><marker id="aLOOP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#534ab7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+              <line x1="60" y1="82" x2="103" y2="82" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aLOOP)"/>
+              <line x1="136" y1="82" x2="184" y2="82" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aLOOP)"/>
+              <path d="M110 68 C99 40, 141 40, 130 68" fill="none" stroke="#534ab7" stroke-width="1.5" marker-end="url(#aLOOP)"/>
+              <circle cx="45" cy="82" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="120" cy="82" r="15" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <circle cx="200" cy="82" r="14" fill="#eeedfe" stroke="#6a61c9" stroke-width="1.5"/>
+              <text x="120" y="30" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#3c3489">반복</text>
+            </svg>
+            <div class="cx">정지 조건까지 반복 — <b>loop until done</b></div>
+          </div>
+        </div>
+        <div class="note"><b>참고</b> · 엄밀히 DAG는 비순환이라, 넷 중 <b>순환</b>만 back-edge로 이를 벗어난다 — 실무에선 정지 조건으로 제어하거나 unroll한다. 다음 장의 패턴들은 이 네 형상의 조합이다.</div>
+      </div>
+      <a class="src" href="https://claude.com/blog/a-harness-for-every-task-dynamic-workflows-in-claude-code" target="_blank" rel="noopener"><span class="lbl">블로그</span> · 패턴은 이 형상들의 조합 <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 9 패턴 -->
+    <section class="slide" data-crumb="workflows · patterns" data-ac="purple">
+      <div class="eyebrow">워크플로우 · 패턴</div>
+      <h1>Claude가 조합하는 조율 패턴</h1>
+      <p class="lead">그래프의 네 primitive(순차·병렬·분기·루프)에서 출발해, <b>LLM 실패 모드를 정조준한 고차 패턴</b>으로 확장된다.</p>
+      <div class="body grid g3">
+        <div class="card"><div class="ct">Classify-and-act</div><div class="cx"><b>분기</b> — 분류 에이전트가 유형을 판단해 다른 경로로 라우팅</div></div>
+        <div class="card"><div class="ct">Fan-out & synthesize</div><div class="cx"><b>병렬+배리어</b> — 쪼개 동시 실행, synthesize가 모두 기다려 병합</div></div>
+        <div class="card"><div class="ct">Loop until done</div><div class="cx"><b>루프</b> — 고정 횟수가 아니라 정지 조건까지 반복</div></div>
+        <div class="card accent-card"><div class="ct">Adversarial verification</div><div class="cx">생성 에이전트마다 검증 에이전트 → <b>자기 선호 편향 차단</b></div></div>
+        <div class="card accent-card"><div class="ct">Generate & filter</div><div class="cx">다수 후보 생성 후 루브릭·검증으로 필터·중복 제거</div></div>
+        <div class="card accent-card"><div class="ct">Tournament</div><div class="cx">쌍별 비교(절대 점수보다 신뢰)로 승자 선정</div></div>
+      </div>
+      <div class="note"><b>실제 사례</b> · Bun을 Zig→Rust로 워크플로우로 재작성 — callsite 단위로 쪼개 fix마다 worktree에서 서브에이전트, 별도 에이전트가 적대 리뷰 후 머지</div>
+      <a class="src" href="https://claude.com/blog/a-harness-for-every-task-dynamic-workflows-in-claude-code" target="_blank" rel="noopener"><span class="lbl">블로그</span> · A harness for every task <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 9 실행/관리 -->
+    <section class="slide" data-crumb="workflows · run" data-ac="purple">
+      <div class="eyebrow">워크플로우 · 실행</div>
+      <h1>백그라운드로 돌리고, 한 화면에서 관제</h1>
+      <p class="lead"><span class="pre">/deep-research</span>로 체감하고 <span class="pre">/workflows</span>로 진행을 본다. 실행은 백그라운드라 <b>세션은 응답성을 유지</b>한다.</p>
+      <div class="body" style="display:flex;flex-direction:column;gap:14px">
+        <div class="tui">
+          <div class="hd">/workflows</div>
+          <div><span class="run">실행 중 · deep-research</span></div>
+          <div class="row"><span class="stp"><span class="ic">✽</span>단계 1 · 웹 검색 확산</span><span class="meta">12 에이전트 · <span class="tok">48k 토큰</span> · 2m</span></div>
+          <div class="row"><span class="stp"><span class="ic">✽</span>단계 2 · 소스 교차 검증</span><span class="meta">8 에이전트 · <span class="tok">31k 토큰</span> · 1m</span></div>
+          <div class="row"><span class="stp"><span class="icw">✻</span>단계 3 · 보고서 종합</span><span class="meta">대기 중</span></div>
+          <div class="ftr"><span class="k">↑/↓</span> 선택 · <span class="k">enter</span> 드릴다운 · <span class="k">p</span> 일시중지 · <span class="k">x</span> 중지 · <span class="k">r</span> 재시작 · <span class="k">s</span> 저장</div>
+        </div>
+        <div class="grid g4">
+          <div class="card"><div class="ct"><span class="tag tag-purple">제어</span></div><div class="cx"><span class="pre">p</span> 일시중지/재개 · <span class="pre">x</span> 중지 · <span class="pre">r</span> 재시작</div></div>
+          <div class="card"><div class="ct"><span class="tag tag-purple">재개</span></div><div class="cx">같은 세션 내 재개 — 완료 에이전트는 캐시 결과 반환</div></div>
+          <div class="card"><div class="ct"><span class="tag tag-purple">저장</span></div><div class="cx"><span class="pre">s</span> → <span class="pre">/명령</span>으로 (.claude/workflows)</div></div>
+          <div class="card"><div class="ct"><span class="tag tag-purple">비용</span></div><div class="cx">"작은 모델 써라" 지시 · "10k 토큰만" 예산</div></div>
+        </div>
+      </div>
+      <a class="src" href="https://code.claude.com/docs/ko/workflows" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/workflows <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 10 토폴로지 -->
+    <section class="slide" data-crumb="topologies" data-ac="coral">
+      <div class="eyebrow">핵심 비교</div>
+      <h1>세 가지 조율 토폴로지</h1>
+      <p class="lead">서브에이전트와 워크플로우는 <b>둘 다 허브 구조</b> — 조율자만 다르다. 에이전트끼리 통신하는 <b>메시 구조는 에이전트 팀에만</b> 있다.</p>
+      <div class="body">
+        <div class="topo">
+          <div class="tc">
+            <div class="tch"><span class="ttl">서브에이전트</span><span class="tcap tag-blue">허브</span></div>
+            <svg viewBox="0 0 240 150">
+              <rect x="86" y="10" width="68" height="30" rx="7" fill="#e6f1fb" stroke="#2f6fb0" stroke-width="1"/>
+              <text x="120" y="29" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="12" font-weight="600" fill="#0c447c">메인 대화</text>
+              <line x1="120" y1="40" x2="48" y2="98" stroke="#2f6fb0" stroke-width="1.2"/>
+              <line x1="120" y1="40" x2="120" y2="98" stroke="#2f6fb0" stroke-width="1.2"/>
+              <line x1="120" y1="40" x2="192" y2="98" stroke="#2f6fb0" stroke-width="1.2"/>
+              <rect x="20" y="100" width="56" height="28" rx="7" fill="#e6f1fb" stroke="#2f6fb0" stroke-width="1"/>
+              <rect x="92" y="100" width="56" height="28" rx="7" fill="#e6f1fb" stroke="#2f6fb0" stroke-width="1"/>
+              <rect x="164" y="100" width="56" height="28" rx="7" fill="#e6f1fb" stroke="#2f6fb0" stroke-width="1"/>
+              <text x="48" y="118" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#0c447c">워커</text>
+              <text x="120" y="118" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#0c447c">워커</text>
+              <text x="192" y="118" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#0c447c">워커</text>
+            </svg>
+            <div class="cap">Claude가 조율 · 통신 없음</div>
+          </div>
+          <div class="tc">
+            <div class="tch"><span class="ttl">워크플로우</span><span class="tcap tag-purple">허브</span></div>
+            <svg viewBox="0 0 240 150">
+              <rect x="80" y="10" width="80" height="30" rx="7" fill="#eeedfe" stroke="#534ab7" stroke-width="1"/>
+              <text x="120" y="29" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" font-weight="600" fill="#3c3489">JS 스크립트</text>
+              <line x1="120" y1="40" x2="48" y2="98" stroke="#534ab7" stroke-width="1.2"/>
+              <line x1="120" y1="40" x2="120" y2="98" stroke="#534ab7" stroke-width="1.2"/>
+              <line x1="120" y1="40" x2="192" y2="98" stroke="#534ab7" stroke-width="1.2"/>
+              <rect x="20" y="100" width="56" height="28" rx="7" fill="#eeedfe" stroke="#534ab7" stroke-width="1"/>
+              <rect x="92" y="100" width="56" height="28" rx="7" fill="#eeedfe" stroke="#534ab7" stroke-width="1"/>
+              <rect x="164" y="100" width="56" height="28" rx="7" fill="#eeedfe" stroke="#534ab7" stroke-width="1"/>
+              <text x="48" y="118" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#3c3489">에이전트</text>
+              <text x="120" y="118" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#3c3489">에이전트</text>
+              <text x="192" y="118" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#3c3489">···</text>
+            </svg>
+            <div class="cap">코드가 조율 · 통신 없음</div>
+          </div>
+          <div class="tc">
+            <div class="tch"><span class="ttl">에이전트 팀</span><span class="tcap tag-teal">메시</span></div>
+            <svg viewBox="0 0 240 150">
+              <rect x="90" y="10" width="60" height="30" rx="7" fill="#e1f5ee" stroke="#0f6e56" stroke-width="1"/>
+              <text x="120" y="29" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="12" font-weight="600" fill="#085041">리더</text>
+              <line x1="120" y1="40" x2="48" y2="98" stroke="#0f6e56" stroke-width="1.2"/>
+              <line x1="120" y1="40" x2="120" y2="98" stroke="#0f6e56" stroke-width="1.2"/>
+              <line x1="120" y1="40" x2="192" y2="98" stroke="#0f6e56" stroke-width="1.2"/>
+              <path d="M48 100 Q84 88 120 100" fill="none" stroke="#1d9e75" stroke-width="1.3" stroke-dasharray="3 2"/>
+              <path d="M120 100 Q156 88 192 100" fill="none" stroke="#1d9e75" stroke-width="1.3" stroke-dasharray="3 2"/>
+              <path d="M48 110 Q120 136 192 110" fill="none" stroke="#1d9e75" stroke-width="1.3" stroke-dasharray="3 2"/>
+              <rect x="22" y="100" width="52" height="26" rx="7" fill="#e1f5ee" stroke="#0f6e56" stroke-width="1"/>
+              <rect x="94" y="100" width="52" height="26" rx="7" fill="#e1f5ee" stroke="#0f6e56" stroke-width="1"/>
+              <rect x="166" y="100" width="52" height="26" rx="7" fill="#e1f5ee" stroke="#0f6e56" stroke-width="1"/>
+              <text x="48" y="117" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#085041">팀원</text>
+              <text x="120" y="117" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#085041">팀원</text>
+              <text x="192" y="117" text-anchor="middle" font-family="Pretendard,sans-serif" font-size="10.5" fill="#085041">팀원</text>
+            </svg>
+            <div class="cap">리더+협상 · 팀원끼리 직접 통신</div>
+          </div>
+        </div>
+        <table class="cmp" style="margin-top:18px">
+          <thead><tr><th></th><th class="col-blue">서브에이전트</th><th class="col-purple">워크플로우</th><th style="color:var(--teal-ink)">에이전트 팀</th></tr></thead>
+          <tbody>
+            <tr><th>조율 주체</th><td>Claude 대화</td><td>JS 스크립트(코드)</td><td>리더 세션 + 협상</td></tr>
+            <tr><th>에이전트 간 통신</th><td>없음</td><td>없음</td><td>메일박스로 직접</td></tr>
+            <tr><th>중간 상태</th><td>메인 컨텍스트</td><td>스크립트 변수</td><td>각자 컨텍스트</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <a class="src" href="https://code.claude.com/docs/ko/agent-teams" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · /ko/workflows · /ko/agent-teams <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 11 Agent Teams 1 -->
+    <section class="slide" data-crumb="agent-teams" data-ac="teal">
+      <div class="eyebrow">에이전트 팀 · 1</div>
+      <h1>협상으로 조율되는 멀티 세션</h1>
+      <p class="lead">코드가 아니라 <b>창발적 협상</b>으로 조율된다. 각 팀원은 자기 컨텍스트를 가진 <b>완전한 Claude Code 인스턴스</b>다.</p>
+      <div class="body grid g2">
+        <div class="card"><div class="ct"><span class="tag tag-teal">리더</span></div><div class="cx">팀 생성·작업 조율·결과 종합을 맡는 메인 세션. <b>수명 내내 고정</b>(승격·이전 불가).</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-teal">팀원</span></div><div class="cx">할당된 작업에서 각자 독립 실행. 자기 컨텍스트 윈도우, 자체 권한.</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-teal">공유 작업 목록</span></div><div class="cx">끝나면 다음 미할당·미차단 작업을 <b>스스로 요청</b>(파일 잠금으로 경합 방지, 종속성 자동 차단 해제).</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-teal">메일박스</span></div><div class="cx">팀원끼리 직접 <span class="pre">message</span>/<span class="pre">broadcast</span>. <b>자동 전달</b>이라 리더가 폴링할 필요 없음.</div></div>
+      </div>
+      <div class="note"><b>활성화</b> · <span class="pre">CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1</span> (실험 기능, v2.1.32+)</div>
+      <a class="src" href="https://code.claude.com/docs/ko/agent-teams" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/agent-teams <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 12 Agent Teams 2 -->
+    <section class="slide" data-crumb="agent-teams · control" data-ac="teal">
+      <div class="eyebrow">에이전트 팀 · 2</div>
+      <h1>어떻게 조율하는가</h1>
+      <p class="lead">리더에게 자연어로 지시하거나, <b>팀원과 직접 대화</b>한다 — 조율은 사람과 리더, 그리고 hooks가 함께.</p>
+      <div class="body grid g2">
+        <div class="card"><div class="ct"><span class="num">01</span>직접 대화</div><div class="cx">리더에게 지시 / 팀원에게 직접 — in-process면 <span class="pre">Shift+Down</span> 순환, 분할 창(tmux·iTerm2)이면 클릭.</div></div>
+        <div class="card"><div class="ct"><span class="num">02</span>계획 승인 요구</div><div class="cx">위험 작업은 팀원이 계획부터. <b>"테스트 포함 계획만 승인"</b> 같은 기준을 리더 프롬프트에 박는다.</div></div>
+        <div class="card"><div class="ct"><span class="num">03</span>품질 게이트 = hooks</div><div class="cx"><span class="pre">TeammateIdle</span>(idle 막고 피드백) · <span class="pre">TaskCompleted</span>(완료 막고 피드백) — exit 2로 계속 일 시킴.</div></div>
+        <div class="card"><div class="ct"><span class="num">04</span>규모와 정리</div><div class="cx">팀원 <b>3–5명</b> · 작업 <b>5–6개/인</b> · 끝나면 <b>반드시 리더로</b> "clean up the team".</div></div>
+      </div>
+      <div class="note"><b>실험적 제약</b> · in-process 팀원 재개 불가 · 작업 상태 지연 가능 · 종료 느림 · 세션당 1팀 · 중첩 팀 불가</div>
+      <a class="src" href="https://code.claude.com/docs/ko/agent-teams" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/agent-teams <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 13 Agent View -->
+    <section class="slide" data-crumb="agent-view" data-ac="amber">
+      <div class="eyebrow">에이전트 뷰</div>
+      <h1>다수 독립 세션의 관제탑</h1>
+      <p class="lead"><span class="pre">claude agents</span> — 서로 통신하지 않는 여러 백그라운드 세션을 한 화면에서. 각 세션은 <b>사용자에게만 보고</b>한다.</p>
+      <div class="body grid g2">
+        <div class="card"><div class="ct"><span class="tag tag-amber">디스패치 & 모니터</span></div><div class="cx">상태별 그룹 · <b>입력 필요 / 작업 중 / 완료 / 실패</b> 아이콘으로 한눈에. PR 링크와 CI 상태까지.</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-amber">감독자 프로세스</span></div><div class="cx">터미널 없이 백그라운드 실행 · 디스크에 유지 · <span class="pre">claude respawn</span>으로 재시작.</div></div>
+        <div class="card"><div class="ct"><span class="tag tag-amber">엿보기 & 답변</span></div><div class="cx"><span class="pre">Space</span> 엿보기 · <span class="pre">Enter</span> 연결 · <span class="pre">/bg</span> · <span class="pre">claude --bg</span>로 셸에서 직접.</div></div>
+        <div class="card accent-card"><div class="ct"><span class="num">vs</span>워크플로우 · 팀</div><div class="cx">그쪽은 <b>하나의 복합 작업을 쪼갬</b>. 에이전트 뷰는 <b>여러 독립 작업</b>(버그·PR·로그)을 병렬 관제.</div></div>
+      </div>
+      <div class="note"><b>주의</b> · 속도 제한 적용 — 10개 병렬 실행 = 할당량을 10배 빠르게 소모</div>
+      <a class="src" href="https://code.claude.com/docs/ko/agent-view" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · code.claude.com/docs/ko/agent-view <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 14 결정 가이드 -->
+    <section class="slide" data-crumb="decision-guide" data-ac="coral">
+      <div class="eyebrow">결정 가이드</div>
+      <h1>언제 무엇을</h1>
+      <div class="body" style="margin-top:18px">
+        <div class="drow"><div class="lab bg-blue"><span class="dlead">SUB</span>서브에이전트</div><div class="desc">결과만 필요한 <b>집중 작업</b> · 대량 출력 격리 · 세션 내 병렬 리서치</div></div>
+        <div class="drow"><div class="lab bg-purple"><span class="dlead">FLOW</span>워크플로우</div><div class="desc"><b>장기·대규모 병렬·고도 구조화·적대적</b> 작업 · 반복 가능한 품질 패턴을 코드로 박을 때</div></div>
+        <div class="drow"><div class="lab bg-teal"><span class="dlead">TEAM</span>에이전트 팀</div><div class="desc">워커가 발견을 <b>공유·반박하며 스스로 조율</b> · 프론트/백/테스트 교차 계층 기능</div></div>
+        <div class="drow"><div class="lab bg-amber"><span class="dlead">VIEW</span>에이전트 뷰</div><div class="desc">서로 무관한 <b>다수 독립 작업</b>의 병렬 관제</div></div>
+      </div>
+      <div class="note"><b>토큰</b> · 넷 다 단일 세션보다 훨씬 많이 쓴다. 먼저 물어라 — <b>"정말 더 많은 compute가 필요한가?"</b> 대부분의 코딩엔 5인 리뷰 패널이 필요 없다.</div>
+      <a class="src" href="https://code.claude.com/docs/ko/sub-agents" target="_blank" rel="noopener"><span class="lbl">공식 문서</span> · agents 비교 페이지 참조 <span class="arw">↗</span></a>
+    </section>
+
+    <!-- 15 References -->
+    <section class="slide" data-crumb="references" data-ac="coral">
+      <div class="eyebrow">참고 자료</div>
+      <h1>공식 문서</h1>
+      <div class="body refs">
+        <a class="ref" href="https://code.claude.com/docs/ko/workflows" target="_blank" rel="noopener">
+          <span class="rn">01</span><span><div class="rt">동적 워크플로우로 대규모 서브에이전트 조율하기</div><div class="ru">code.claude.com/docs/ko/workflows</div><div class="rd">정의·실행·관리, /deep-research, 패턴, 제약(16/1000), 저장</div></span></a>
+        <a class="ref" href="https://claude.com/blog/a-harness-for-every-task-dynamic-workflows-in-claude-code" target="_blank" rel="noopener">
+          <span class="rn">02</span><span><div class="rt">A harness for every task: dynamic workflows in Claude Code</div><div class="ru">claude.com/blog · Thariq Shihipar & Sid Bidasaria</div><div class="rd">동적 vs 정적, 세 가지 실패 모드, 패턴 라이브러리, 사용 사례</div></span></a>
+        <a class="ref" href="https://code.claude.com/docs/ko/sub-agents" target="_blank" rel="noopener">
+          <span class="rn">03</span><span><div class="rt">사용자 정의 subagent 만들기</div><div class="ru">code.claude.com/docs/ko/sub-agents</div><div class="rd">내장 에이전트, frontmatter, 도구·권한·메모리, 포크, 한계</div></span></a>
+        <a class="ref" href="https://code.claude.com/docs/ko/agent-teams" target="_blank" rel="noopener">
+          <span class="rn">04</span><span><div class="rt">Claude Code 세션 팀 조율하기</div><div class="ru">code.claude.com/docs/ko/agent-teams</div><div class="rd">리더·팀원·작업 목록·메일박스, 표시 모드, hooks 게이트</div></span></a>
+        <a class="ref" href="https://code.claude.com/docs/ko/agent-view" target="_blank" rel="noopener">
+          <span class="rn">05</span><span><div class="rt">여러 에이전트를 에이전트 뷰로 관리하기</div><div class="ru">code.claude.com/docs/ko/agent-view</div><div class="rd">claude agents, 백그라운드 세션, 감독자 프로세스, 엿보기·연결</div></span></a>
+      </div>
+    </section>
+
+  </div>
+
+  <div class="bar bot">
+    <span class="kbd"><span class="k">←</span> <span class="k">→</span> <b>이동</b> &nbsp;·&nbsp; <span class="k">space</span> <b>다음</b> &nbsp;·&nbsp; <span class="k">esc</span> <b>처음</b></span>
+    <span class="ticks" id="ticks"></span>
+    <span class="nav"><button id="prev" aria-label="이전">‹</button><button id="next" aria-label="다음">›</button></span>
+  </div>
+</div>
+
+<script>
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var i = 0;
+  var stage = document.getElementById('stage');
+  var crumb = document.getElementById('crumb');
+  var cnum = document.getElementById('cnum');
+  var ticksEl = document.getElementById('ticks');
+  document.getElementById('ctot').textContent = String(slides.length).padStart(2,'0');
+
+  slides.forEach(function(s,idx){
+    var t = document.createElement('span');
+    t.className = 'tick'; t.dataset.idx = idx;
+    t.addEventListener('click', function(){ go(idx); });
+    ticksEl.appendChild(t);
+  });
+  var ticks = Array.prototype.slice.call(ticksEl.children);
+
+  function applyAccent(s){
+    var ac = s.dataset.ac || 'coral';
+    var map = {
+      blue:['#2f6fb0','#e6f1fb','#0c447c'],
+      purple:['#534ab7','#eeedfe','#3c3489'],
+      teal:['#0f6e56','#e1f5ee','#085041'],
+      amber:['#9a6206','#faeeda','#633806'],
+      coral:['#bd4b26','#faece7','#712b13'],
+      neutral:['#56544c','#f1f0e8','#2c2c2a']
+    };
+    var c = map[ac] || map.coral;
+    s.style.setProperty('--ac', c[0]);
+    s.style.setProperty('--ac-fill', c[1]);
+    s.style.setProperty('--ac-ink', c[2]);
+  }
+  slides.forEach(applyAccent);
+
+  function go(n){
+    i = Math.max(0, Math.min(slides.length-1, n));
+    slides.forEach(function(s,idx){ s.classList.toggle('active', idx===i); });
+    ticks.forEach(function(t,idx){ t.classList.toggle('on', idx<=i); });
+    crumb.textContent = slides[i].dataset.crumb || 'workflows';
+    cnum.textContent = String(i+1).padStart(2,'0');
+  }
+  function next(){ go(i+1); }
+  function prev(){ go(i-1); }
+
+  document.addEventListener('keydown', function(e){
+    if(e.key==='ArrowRight'||e.key==='PageDown'){ next(); e.preventDefault(); }
+    else if(e.key==='ArrowLeft'||e.key==='PageUp'){ prev(); e.preventDefault(); }
+    else if(e.key===' '){ next(); e.preventDefault(); }
+    else if(e.key==='Escape'){ go(0); }
+    else if(e.key==='Home'){ go(0); }
+    else if(e.key==='End'){ go(slides.length-1); }
+  });
+  document.getElementById('next').addEventListener('click', next);
+  document.getElementById('prev').addEventListener('click', prev);
+  document.getElementById('content').addEventListener('click', function(e){
+    if(e.target.closest('a')||e.target.closest('button')) return;
+    var r = stage.getBoundingClientRect();
+    if(e.clientX < r.left + r.width*0.32) prev(); else next();
+  });
+
+  function fit(){
+    var s = Math.min(window.innerWidth/1280, window.innerHeight/720);
+    stage.style.transform = 'translate(-50%,-50%) scale('+s+')';
+  }
+  window.addEventListener('resize', fit);
+  fit(); go(0);
+</script>
+</body>
+</html>
